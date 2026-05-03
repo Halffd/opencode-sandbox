@@ -12335,10 +12335,118 @@ function tool(input) {
 }
 tool.schema = exports_external;
 // src/index.ts
-import { resolve, relative, normalize } from "path";
+import { resolve, normalize } from "path";
+import { homedir } from "os";
 var WRITE_TOOLS = new Set(["write", "edit", "morph_edit", "morph-mcp_edit_file", "bash"]);
 var READ_TOOLS = new Set(["read", "glob", "grep", "lsp_diagnostics", "lsp_symbols", "lsp_goto_definition", "lsp_find_references", "lsp_prepare_rename", "lsp_rename", "ast_grep_search", "ast_grep_replace"]);
 var ALL_FILE_TOOLS = new Set([...WRITE_TOOLS, ...READ_TOOLS]);
+var DEFAULT_WHITELIST = [
+  "~/.cache",
+  "~/.local",
+  "~/.npm",
+  "~/.pnpm-store",
+  "~/.yarn",
+  "~/.bun",
+  "~/.cargo",
+  "~/.rustup",
+  "~/.gradle",
+  "~/.maven",
+  "~/.ivy2",
+  "~/.sbt",
+  "~/.lein",
+  "~/.go/pkg",
+  "~/go/pkg",
+  "~/go/bin",
+  "~/.opam",
+  "~/.esy",
+  "~/.luarocks",
+  "~/.gem",
+  "~/.rbenv",
+  "~/.plenv",
+  "~/.pyenv",
+  "~/.conda",
+  "~/.venv",
+  "~/.virtualenvs",
+  "~/.poetry",
+  "~/.pdm",
+  "~/.uv",
+  "~/.pip",
+  "~/.pub-cache",
+  "~/.dart",
+  "~/.fvm",
+  "~/.swiftpm",
+  "~/.stack",
+  "~/.ghcup",
+  "~/.cabal",
+  "~/.nix-defexpr",
+  "~/.nix-profile",
+  "/nix",
+  "~/.zig",
+  "~/.nimble",
+  "~/.roswell",
+  "~/.sbclrc",
+  "~/.cask",
+  "~/.config",
+  "/tmp",
+  "/var/tmp",
+  "~/.opencode",
+  "~/.local/share/opencode"
+];
+var DEFAULT_BLOCKED_COMMANDS = [
+  /\brm\s+[^|&;]*-rf[^|&;]*\//,
+  /\brm\s+[^|&;]*-r[^|&;]*-f[^|&;]*\//,
+  /\brm\s+[^|&;]*--recursive[^|&;]*--force/,
+  /\bshred\b/,
+  /\bdd\s+.*of=/,
+  /\bmkfs\b/,
+  /\bformat\b.*:/,
+  /\b:>?\s*\//,
+  /\bchmod\s+-R\s+777\s+\//,
+  /\bchown\s+-R\s+[^ ]+\s+\//,
+  /\biptables\b/,
+  /\bip6tables\b/,
+  /\biproute2\b/,
+  /\btc\s+qdisc/,
+  /\bmount\b.*\s+\//,
+  /\bumount\s+\//,
+  /\bfdisk\b/,
+  /\bparted\b/,
+  /\bcfdisk\b/,
+  /\bsystemctl\s+(reboot|poweroff|halt|suspend|hibernate)/,
+  /\bshutdown\b/,
+  /\breboot\b/,
+  /\bpoweroff\b/,
+  /\binit\s+[06]$/,
+  /\bkill\s+-9\s+1\b/,
+  /\bkillall\s+-9\s+(init|systemd|PID_1)/,
+  /\bcrontab\s+-r/,
+  /\bservice\s+\w+\s+(stop|restart|disable)/,
+  /\bvgchange\b/,
+  /\bpvremove\b/,
+  /\blvremove\b/,
+  /\bmdadm\b/,
+  /\bwipefs\b/,
+  /\bblkdiscard\b/,
+  /\bnn\b.*\bx:\s*0\b/,
+  /\buserdel\s+-r\s+(root|admin|sudo)/,
+  /\bpasswd\s+root/,
+  /\bvisudo\b/,
+  /\bsudo\s+rm\b/,
+  /\bsudo\s+shred\b/,
+  /\bsudo\s+dd\b/,
+  /\bsudo\s+mkfs\b/,
+  /\bsudo\s+fdisk\b/,
+  /\bsudo\s+mount\b/,
+  /\bsudo\s+chmod\s+-R\s+777\s+\//,
+  /\bsudo\s+chown\b/,
+  /\b:(){:|:&};:/,
+  /\bfork\s*\(\)/
+];
+function expandTilde(p) {
+  if (p.startsWith("~/"))
+    return resolve(homedir(), p.slice(2));
+  return p;
+}
 function extractPaths(tool3, args) {
   const paths = [];
   if (tool3 === "read" || tool3 === "write" || tool3 === "edit" || tool3 === "morph_edit" || tool3 === "morph-mcp_edit_file") {
@@ -12376,15 +12484,38 @@ function extractPaths(tool3, args) {
   }
   return paths.filter(Boolean);
 }
-function isOutsideProject(pathStr, projectDir) {
-  const absolute = pathStr.startsWith("/") ? normalize(pathStr) : resolve(projectDir, pathStr);
-  const rel = relative(projectDir, absolute);
-  return rel.startsWith("..") || isAbsoluteOutside(absolute, projectDir);
+function resolvePath(pathStr, projectDir) {
+  const expanded = expandTilde(pathStr);
+  return expanded.startsWith("/") ? normalize(expanded) : resolve(projectDir, expanded);
 }
-function isAbsoluteOutside(absolute, projectDir) {
+function isOutsideProject(pathStr, projectDir) {
+  const absolute = resolvePath(pathStr, projectDir);
   const normProject = normalize(projectDir);
-  const normAbs = normalize(absolute);
-  return !normAbs.startsWith(normProject + "/") && normAbs !== normProject;
+  return !absolute.startsWith(normProject + "/") && absolute !== normProject;
+}
+function isWhitelisted(pathStr, projectDir, whitelist) {
+  const absolute = resolvePath(pathStr, projectDir);
+  return whitelist.some((wp) => {
+    const expandedWp = expandTilde(wp);
+    const normWp = normalize(expandedWp);
+    return absolute.startsWith(normWp + "/") || absolute === normWp;
+  });
+}
+function isBlacklisted(pathStr, projectDir, blacklist) {
+  const absolute = resolvePath(pathStr, projectDir);
+  return blacklist.some((bp) => {
+    const expandedBp = expandTilde(bp);
+    const normBp = normalize(expandedBp);
+    return absolute.startsWith(normBp + "/") || absolute === normBp;
+  });
+}
+function checkDangerousCommand(command, blockedPatterns) {
+  for (const pattern of blockedPatterns) {
+    if (pattern.test(command)) {
+      return pattern.source;
+    }
+  }
+  return null;
 }
 function isWriteTool(tool3) {
   return WRITE_TOOLS.has(tool3);
@@ -12402,58 +12533,114 @@ function formatMode(mode) {
   }
 }
 var SandboxPlugin = async (ctx, options = {}) => {
-  const { defaultMode = "sandbox" } = options;
+  const {
+    defaultMode = "sandbox",
+    whitelist: userWhitelist = [],
+    blacklist: userBlacklist = [],
+    blockedCommands: userBlockedCommands = []
+  } = options;
   let currentMode = defaultMode;
   const projectDir = normalize(ctx.worktree || ctx.directory);
+  const whitelist = [...DEFAULT_WHITELIST, ...userWhitelist];
+  const blacklist = userBlacklist;
+  const blockedCommandPatterns = [
+    ...DEFAULT_BLOCKED_COMMANDS,
+    ...userBlockedCommands.map((cmd) => new RegExp(cmd))
+  ];
   function checkAccess(tool3, args) {
     if (currentMode === "yolo")
       return;
+    if (tool3 === "bash") {
+      const command = args.command ?? "";
+      const matchedPattern = checkDangerousCommand(command, blockedCommandPatterns);
+      if (matchedPattern) {
+        throw new Error(`[Sandbox] DANGEROUS COMMAND BLOCKED: "${command.slice(0, 80)}"
+` + `Matched pattern: /${matchedPattern}/
+` + `This command is blocked in ALL modes for safety. Ask the user to run it manually if truly needed.`);
+      }
+    }
     if (!ALL_FILE_TOOLS.has(tool3))
       return;
     const paths = extractPaths(tool3, args);
     if (paths.length === 0)
       return;
+    const blockedByBlacklist = paths.filter((p) => isBlacklisted(p, projectDir, blacklist));
+    if (blockedByBlacklist.length > 0) {
+      const pathList2 = blockedByBlacklist.map((p) => `  - ${p}`).join(`
+`);
+      throw new Error(`[Sandbox] BLACKLISTED path access denied:
+${pathList2}
+` + `These paths are on the blacklist and cannot be accessed in any mode.`);
+    }
     const outsidePaths = paths.filter((p) => isOutsideProject(p, projectDir));
     if (outsidePaths.length === 0)
       return;
+    const whitelistedOutside = outsidePaths.filter((p) => isWhitelisted(p, projectDir, whitelist));
+    const restrictedPaths = outsidePaths.filter((p) => !isWhitelisted(p, projectDir, whitelist));
+    if (restrictedPaths.length === 0)
+      return;
     const isWrite = isWriteTool(tool3);
-    const pathList = outsidePaths.map((p) => `  - ${p}`).join(`
+    const pathList = restrictedPaths.map((p) => `  - ${p}`).join(`
 `);
     if (currentMode === "block") {
-      throw new Error(`[Sandbox BLOCK] Access denied to paths outside project (${projectDir}):
+      throw new Error(`[Sandbox BLOCK] Access denied outside project (${projectDir}):
 ${pathList}
-` + `Current mode: BLOCK \u2014 no access outside project directory. ` + `Ask the user to switch modes with /sandbox if this access is needed.`);
+` + `Whitelisted dirs are still accessible. Current mode: BLOCK \u2014 no access outside project directory.
+` + `Ask the user to switch modes with /sandbox or add paths to the whitelist.`);
     }
     if (currentMode === "sandbox" && isWrite) {
       throw new Error(`[Sandbox SANDBOX] Write access denied outside project (${projectDir}):
 ${pathList}
-` + `Current mode: SANDBOX \u2014 read-only access outside project directory. ` + `Ask the user to switch modes with /sandbox if write access is needed.`);
+` + `Whitelisted dirs are readable. Current mode: SANDBOX \u2014 read-only outside project directory.
+` + `Ask the user to switch modes with /sandbox if write access is needed.`);
     }
     if (currentMode === "ask") {
       throw new Error(`[Sandbox ASK] ${isWrite ? "Write" : "Read"} access outside project requires user approval:
 ${pathList}
-` + `Current mode: ASK \u2014 you must ask the user for explicit permission before accessing files outside ${projectDir}. ` + `Present the paths and purpose, then wait for user confirmation.`);
+` + `Current mode: ASK \u2014 ask the user for explicit permission before accessing files outside ${projectDir}.`);
     }
   }
   const sandboxTool = tool({
-    description: "Control sandbox file access mode. Modes: 'yolo' (no restrictions), 'sandbox' (read-only outside project dir), 'block' (no access outside project dir), 'ask' (must ask user before outside access). Only switch modes when the user explicitly requests it.",
+    description: "Control sandbox file access mode. Modes: 'yolo' (no restrictions), 'sandbox' (read-only outside project), 'block' (no access outside project), 'ask' (must ask user before outside access). Dangerous commands are always blocked. Use 'whitelist'/'blacklist' to manage path lists.",
     args: {
-      action: tool.schema.enum(["yolo", "sandbox", "block", "ask", "status"]).optional().describe("Mode to set: yolo, sandbox, block, ask, or status")
+      action: tool.schema.enum(["yolo", "sandbox", "block", "ask", "status", "whitelist", "blacklist"]).optional().describe("Action: yolo, sandbox, block, ask, status, whitelist, blacklist"),
+      path: tool.schema.string().optional().describe("Path to add to whitelist/blacklist (used with whitelist/blacklist actions)")
     },
-    async execute({ action }, _ctx) {
+    async execute({ action, path }, _ctx) {
       const nextAction = action ?? "status";
       if (nextAction === "status") {
+        const wlCount = whitelist.length;
+        const blCount = blacklist.length;
         return [
           `Mode: ${formatMode(currentMode)}`,
           `Project directory: ${projectDir}`,
-          `Write tools restricted outside project: ${currentMode !== "yolo"}`,
-          `Read tools restricted outside project: ${currentMode === "block" || currentMode === "ask"}`
+          `Whitelist: ${wlCount} entries (use /sandbox whitelist to view)`,
+          `Blacklist: ${blCount} entries (use /sandbox blacklist to view)`,
+          `Dangerous commands: ${blockedCommandPatterns.length} patterns (always blocked)`
         ].join(`
 `);
       }
+      if (nextAction === "whitelist") {
+        if (path) {
+          whitelist.push(path);
+          return `Added "${path}" to whitelist. ${whitelist.length} entries total.`;
+        }
+        return `Whitelist (${whitelist.length} entries):
+${whitelist.map((p) => `  - ${p}`).join(`
+`)}`;
+      }
+      if (nextAction === "blacklist") {
+        if (path) {
+          blacklist.push(path);
+          return `Added "${path}" to blacklist. ${blacklist.length} entries total.`;
+        }
+        return blacklist.length === 0 ? "Blacklist is empty." : `Blacklist (${blacklist.length} entries):
+${blacklist.map((p) => `  - ${p}`).join(`
+`)}`;
+      }
       const validModes = ["yolo", "sandbox", "block", "ask"];
       if (!validModes.includes(nextAction)) {
-        return `Unknown mode: ${nextAction}. Valid modes: yolo, sandbox, block, ask`;
+        return `Unknown action: ${nextAction}. Valid: yolo, sandbox, block, ask, status, whitelist, blacklist`;
       }
       currentMode = nextAction;
       return `Sandbox mode set to: ${formatMode(currentMode)}
@@ -12466,10 +12653,12 @@ Project directory: ${projectDir}`;
       checkAccess(_input.tool, output.args);
     },
     "experimental.chat.system.transform": async (_input, output) => {
-      if (currentMode === "yolo")
+      if (currentMode === "yolo") {
+        output.system.push(`[SANDBOX] YOLO mode \u2014 no file restrictions. Dangerous commands (rm -rf /, shred, dd, mkfs, etc.) are STILL BLOCKED in all modes.`);
         return;
-      const restrictions = currentMode === "sandbox" ? "Write operations outside the project directory are BLOCKED. Read operations are allowed anywhere." : currentMode === "block" ? "ALL file operations outside the project directory are BLOCKED \u2014 both read and write." : "ALL file operations outside the project directory require explicit user approval. Ask before accessing.";
-      output.system.push(`[SANDBOX] You are in ${formatMode(currentMode)} mode. Project directory: ${projectDir}. ${restrictions} Use /sandbox status to check mode or /sandbox <mode> to switch.`);
+      }
+      const restrictions = currentMode === "sandbox" ? "Write outside project is BLOCKED. Read outside project is allowed (whitelisted dirs always accessible)." : currentMode === "block" ? "ALL access outside project is BLOCKED (except whitelisted dirs: caches, venvs, /tmp, config dirs)." : "ALL access outside project requires explicit user approval.";
+      output.system.push(`[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Use /sandbox status for details.`);
     }
   };
 };
