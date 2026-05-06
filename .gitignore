@@ -1,6 +1,5 @@
 node_modules/
-src/
+dist
 tsconfig.json
-package.json
 package-lock.json
 bun.lock
