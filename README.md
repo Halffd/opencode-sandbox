@@ -4,19 +4,19 @@ Enforces file access restrictions and secret scrubbing for the AI agent, prevent
 
 ## Features
 
-- **Four access modes** — "yolo" (no restrictions), "sandbox" (read-only outside project), "block" (no access outside project), "ask" (require user approval)
+- **Four access modes** - "yolo" (no restrictions), "sandbox" (read-only outside project), "block" (no access outside project), "ask" (require user approval)
 - **Pre-tool execution hook** that blocks unauthorized file access before it happens
 - **Post-tool execution hook** that scrubs secrets from tool output
 - **Chat message transform** that scrubs secrets from all messages sent to the LLM
-- **Dangerous command blocking** (always enforced in ALL modes) — `rm -rf /`, `shred`, `dd of=`, `mkfs`, `fdisk`, `reboot`, `shutdown`, `iptables`, fork bombs, `sudo rm`, etc.
+- **Dangerous command blocking** (always enforced in ALL modes) - `rm -rf /`, `shred`, `dd of=`, `mkfs`, `fdisk`, `reboot`, `shutdown`, `iptables`, fork bombs, `sudo rm`, etc.
 - **Secret scrubbing** with ~25 regex patterns: OpenAI keys, AWS keys, GitHub/GitLab/Slack/Stripe/Anthropic/Google tokens, JWTs, PEM/SSH private keys, DB connection strings, .env values, Bearer tokens, and more
-- **Secret file detection** — `.env`, `.htpasswd`, `.netrc`, `credentials.json`, service account JSONs, `.npmrc`, `.ssh/id_*`, `.aws/credentials`, etc.
+- **Secret file detection** - `.env`, `.htpasswd`, `.netrc`, `credentials.json`, service account JSONs, `.npmrc`, `.ssh/id_*`, `.aws/credentials`, etc.
 - **Default whitelist** of ~50 paths for common dev directories (caches, package managers, language toolchains, `/tmp`, `~/.config`, etc.)
 - **Dynamic whitelist/blacklist** management at runtime
 
 ## Installation
 
-Add the plugin to your `opencode.json`:
+In `opencode.json`:
 
 **From GitHub:**
 
@@ -40,7 +40,7 @@ Add the plugin to your `opencode.json`:
 
 ## Tool
 
-The `sandbox` tool is exposed with the following actions:
+`sandbox` tool actions:
 
 | Action | Description |
 |--------|-------------|
@@ -55,7 +55,7 @@ The `sandbox` tool is exposed with the following actions:
 
 ## Configuration
 
-Options can be set in `opencode.json` under the plugin config key:
+Config (in `opencode.json`):
 
 | Option | Default | Description |
 |--------|---------|-------------|
