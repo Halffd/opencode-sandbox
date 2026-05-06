@@ -12547,6 +12547,70 @@ var SandboxPlugin = async (ctx, options = {}) => {
     ...DEFAULT_BLOCKED_COMMANDS,
     ...userBlockedCommands.map((cmd) => new RegExp(cmd))
   ];
+  const SECRET_PATTERNS = [
+    { pattern: /\bsk-[a-zA-Z0-9]{20,}\b/g, label: "[OPENAI_KEY]" },
+    { pattern: /\bsk-proj-[a-zA-Z0-9]{20,}\b/g, label: "[OPENAI_PROJECT_KEY]" },
+    { pattern: /\bkey-[a-zA-Z0-9]{20,}\b/g, label: "[API_KEY]" },
+    { pattern: /\bAKIA[0-9A-Z]{16}\b/g, label: "[AWS_ACCESS_KEY]" },
+    { pattern: /\bgh[ps]_[a-zA-Z0-9]{36,}\b/g, label: "[GITHUB_TOKEN]" },
+    { pattern: /\bglp[a-zA-Z0-9\-_]{20,}\b/g, label: "[GITLAB_TOKEN]" },
+    { pattern: /\bxox[baprs]-[a-zA-Z0-9\-]{10,}/g, label: "[SLACK_TOKEN]" },
+    { pattern: /\bsk_live_[a-zA-Z0-9]{20,}\b/g, label: "[STRIPE_KEY]" },
+    { pattern: /\brk_live_[a-zA-Z0-9]{20,}\b/g, label: "[STRIPE_RESTRICTED_KEY]" },
+    { pattern: /\bsk-ant-[a-zA-Z0-9\-]{20,}\b/g, label: "[ANTHROPIC_KEY]" },
+    { pattern: /\bAIza[a-zA-Z0-9_\-]{35}\b/g, label: "[GOOGLE_API_KEY]" },
+    { pattern: /\bBearer\s+[a-zA-Z0-9_\-\.]{20,}/gi, label: "Bearer [TOKEN]" },
+    { pattern: /\bAuthorization\s*:\s*Basic\s+[a-zA-Z0-9+/=]{8,}/gi, label: "Authorization: Basic [REDACTED]" },
+    { pattern: /\beyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\b/g, label: "[JWT]" },
+    { pattern: /-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+)?PRIVATE\s+KEY-----/g, label: "[PEM_PRIVATE_KEY]" },
+    { pattern: /-----BEGIN\s+OPENSSH\s+PRIVATE\s+KEY-----[\s\S]*?-----END\s+OPENSSH\s+PRIVATE\s+KEY-----/g, label: "[SSH_PRIVATE_KEY]" },
+    { pattern: /\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqp):\/\/[^:]+:[^@]+@[^\s"']+/gi, label: "[DB_CONNECTION_STRING]" },
+    { pattern: /\bapi[_-]?key[_\s]*[:=]\s*["']?[a-zA-Z0-9_\-]{20,}/gi, label: "api_key=[REDACTED]" },
+    { pattern: /\bsecret[_\s]*[:=]\s*["']?[a-zA-Z0-9_\-\/+]{20,}/gi, label: "secret=[REDACTED]" },
+    { pattern: /\btoken[_\s]*[:=]\s*["']?[a-zA-Z0-9_\-\.]{20,}/gi, label: "token=[REDACTED]" },
+    { pattern: /\bpassword[_\s]*[:=]\s*["']?[^\s"']{4,}/gi, label: "password=[REDACTED]" },
+    { pattern: /\bpasswd[_\s]*[:=]\s*["']?[^\s"']{4,}/gi, label: "passwd=[REDACTED]" },
+    { pattern: /\bprivate[_-]?key[_\s]*[:=]\s*["']?[a-zA-Z0-9_\-\/+=]{20,}/gi, label: "private_key=[REDACTED]" },
+    { pattern: /\bgithub[_-]?token[_\s]*[:=]\s*["']?[a-zA-Z0-9]{20,}/gi, label: "github_token=[REDACTED]" },
+    { pattern: /\bAWS_SECRET_ACCESS_KEY[_\s]*[:=]\s*["']?[a-zA-Z0-9/+=]{40}/gi, label: "AWS_SECRET_ACCESS_KEY=[REDACTED]" },
+    { pattern: /^[A-Z_]{3,}(?:_?(?:KEY|SECRET|TOKEN|PASS|PASSWORD|PRIVATE|CREDENTIAL|AUTH|API))\s*=\s*["']?[^\s"']{8,}/gmi, label: "[ENV_SECRET]" }
+  ];
+  const SECRET_FILE_PATTERNS = [
+    /\.env(\.|$|\/)/i,
+    /\.env$/i,
+    /\/\.htpasswd$/i,
+    /\/\.netrc$/i,
+    /\/credentials\.json$/i,
+    /\/service-account.*\.json$/i,
+    /\/\.npmrc$/i,
+    /\/\.pypirc$/i,
+    /\/\.dockercfg$/i,
+    /\/\.dockerconfigjson$/i,
+    /\/secrets?\./i,
+    /\/\.ssh\/id_[a-z]+$/i,
+    /\/\.aws\/credentials$/i,
+    /\/\.aws\/config$/i,
+    /\/\.cloudflared\/.*$/i,
+    /\/\.gcp\/.*\.json$/i,
+    /\/sa-key\.json$/i
+  ];
+  function scrubText(text) {
+    if (typeof text !== "string" || text.length === 0)
+      return text;
+    let result = text;
+    for (const { pattern, label } of SECRET_PATTERNS) {
+      try {
+        const p = new RegExp(pattern.source, pattern.flags);
+        result = result.replace(p, label);
+      } catch {}
+    }
+    return result;
+  }
+  function isSecretFile(filePath) {
+    if (!filePath || typeof filePath !== "string")
+      return false;
+    return SECRET_FILE_PATTERNS.some((p) => p.test(filePath));
+  }
   function checkAccess(tool3, args) {
     if (currentMode === "yolo")
       return;
@@ -12557,6 +12621,29 @@ var SandboxPlugin = async (ctx, options = {}) => {
         throw new Error(`[Sandbox] DANGEROUS COMMAND BLOCKED: "${command.slice(0, 80)}"
 ` + `Matched pattern: /${matchedPattern}/
 ` + `This command is blocked in ALL modes for safety. Ask the user to run it manually if truly needed.`);
+      }
+    }
+    if (tool3 === "read" || tool3 === "bash") {
+      const filePath = args.filePath ?? "";
+      const command = args.command ?? "";
+      const targetPaths = tool3 === "read" ? [filePath] : [];
+      if (tool3 === "bash") {
+        const catMatch = command.match(/(?:cat|type|less|more|head|tail|bat)\s+["']?([^\s"']+)/);
+        if (catMatch)
+          targetPaths.push(catMatch[1]);
+      }
+      for (const p of targetPaths) {
+        if (isSecretFile(p)) {
+          if (currentMode === "block") {
+            throw new Error(`[Sandbox] SECRET FILE BLOCKED: ${p}
+` + `This file likely contains secrets/credentials. Blocked in BLOCK mode.
+` + `Switch to sandbox mode with /sandbox sandbox if you need to read it (content will be redacted).`);
+          }
+          if (currentMode === "ask") {
+            throw new Error(`[Sandbox] SECRET FILE requires approval: ${p}
+` + `This file likely contains secrets/credentials. Ask the user for explicit permission.`);
+          }
+        }
       }
     }
     if (!ALL_FILE_TOOLS.has(tool3))
@@ -12603,7 +12690,7 @@ ${pathList}
   const sandboxTool = tool({
     description: "Control sandbox file access mode. Modes: 'yolo' (no restrictions), 'sandbox' (read-only outside project), 'block' (no access outside project), 'ask' (must ask user before outside access). Dangerous commands are always blocked. Use 'whitelist'/'blacklist' to manage path lists.",
     args: {
-      action: tool.schema.enum(["yolo", "sandbox", "block", "ask", "status", "whitelist", "blacklist"]).optional().describe("Action: yolo, sandbox, block, ask, status, whitelist, blacklist"),
+      action: tool.schema.enum(["yolo", "sandbox", "block", "ask", "status", "whitelist", "blacklist", "secret-files"]).optional().describe("Action: yolo, sandbox, block, ask, status, whitelist, blacklist"),
       path: tool.schema.string().optional().describe("Path to add to whitelist/blacklist (used with whitelist/blacklist actions)")
     },
     async execute({ action, path }, _ctx) {
@@ -12616,7 +12703,8 @@ ${pathList}
           `Project directory: ${projectDir}`,
           `Whitelist: ${wlCount} entries (use /sandbox whitelist to view)`,
           `Blacklist: ${blCount} entries (use /sandbox blacklist to view)`,
-          `Dangerous commands: ${blockedCommandPatterns.length} patterns (always blocked)`
+          `Dangerous commands: ${blockedCommandPatterns.length} patterns (always blocked)`,
+          `Secret scrubbing: ACTIVE (${SECRET_PATTERNS.length} patterns, ${SECRET_FILE_PATTERNS.length} file patterns)`
         ].join(`
 `);
       }
@@ -12635,12 +12723,21 @@ ${whitelist.map((p) => `  - ${p}`).join(`
           return `Added "${path}" to blacklist. ${blacklist.length} entries total.`;
         }
         return blacklist.length === 0 ? "Blacklist is empty." : `Blacklist (${blacklist.length} entries):
-${blacklist.map((p) => `  - ${p}`).join(`
+${blacklist.map((p) => ` - ${p}`).join(`
 `)}`;
+      }
+      if (nextAction === "secret-files") {
+        const patterns = SECRET_FILE_PATTERNS.map((p) => `  /${p.source}/`);
+        return `Secret file patterns (${patterns.length}):
+${patterns.join(`
+`)}
+
+Files matching these patterns are blocked in block/ask mode and redacted in sandbox mode.
+Scrubbing covers: API keys (OpenAI, AWS, GitHub, GitLab, Stripe, Anthropic, Google, Heroku), tokens, passwords, private keys, JWTs, PEM keys, DB connection strings, .env values, Bearer tokens, SSH keys.`;
       }
       const validModes = ["yolo", "sandbox", "block", "ask"];
       if (!validModes.includes(nextAction)) {
-        return `Unknown action: ${nextAction}. Valid: yolo, sandbox, block, ask, status, whitelist, blacklist`;
+        return `Unknown action: ${nextAction}. Valid: yolo, sandbox, block, ask, status, whitelist, blacklist, secret-files`;
       }
       currentMode = nextAction;
       return `Sandbox mode set to: ${formatMode(currentMode)}
@@ -12648,9 +12745,41 @@ Project directory: ${projectDir}`;
     }
   });
   return {
+    id: "opencode-sandbox",
     tool: { sandbox: sandboxTool },
     "tool.execute.before": async (_input, output) => {
       checkAccess(_input.tool, output.args);
+    },
+    "tool.execute.after": async (_input, output) => {
+      try {
+        if (typeof output?.output === "string" && output.output.length > 0) {
+          output.output = scrubText(output.output);
+        }
+        if (_input.tool === "read") {
+          const filePath = _input.args?.filePath ?? "";
+          if (isSecretFile(filePath)) {
+            output.output = `[SANDBOX] Contents of ${filePath} redacted \u2014 file contains secrets. Use /sandbox to change mode if needed.`;
+          }
+        }
+      } catch {}
+    },
+    "experimental.chat.messages.transform": async (_input, output) => {
+      try {
+        for (const msg of output.messages) {
+          if (!msg?.parts)
+            continue;
+          for (const part of msg.parts) {
+            if (!part)
+              continue;
+            if (part.type === "text" && typeof part.text === "string") {
+              part.text = scrubText(part.text);
+            }
+            if (typeof part.output === "string" && part.output.length > 0) {
+              part.output = scrubText(part.output);
+            }
+          }
+        }
+      } catch {}
     },
     "experimental.chat.system.transform": async (_input, output) => {
       if (currentMode === "yolo") {
@@ -12658,7 +12787,7 @@ Project directory: ${projectDir}`;
         return;
       }
       const restrictions = currentMode === "sandbox" ? "Write outside project is BLOCKED. Read outside project is allowed (whitelisted dirs always accessible)." : currentMode === "block" ? "ALL access outside project is BLOCKED (except whitelisted dirs: caches, venvs, /tmp, config dirs)." : "ALL access outside project requires explicit user approval.";
-      output.system.push(`[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Use /sandbox status for details.`);
+      output.system.push(`[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Secret scrubbing ACTIVE \u2014 API keys, tokens, passwords, private keys, and .env values are automatically redacted from messages and tool output. Use /sandbox status for details.`);
     }
   };
 };
