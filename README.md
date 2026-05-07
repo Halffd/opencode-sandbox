@@ -18,7 +18,17 @@ Enforces file access restrictions and secret scrubbing for the AI agent, prevent
 
 In `opencode.json`:
 
-**From GitHub:**
+**npm/bun:**
+
+```json
+{
+  "plugin": [
+    "@Halffd/opencode-sandbox"
+  ]
+}
+```
+
+**GitHub:**
 
 ```json
 {
@@ -28,7 +38,7 @@ In `opencode.json`:
 }
 ```
 
-**From local path:**
+**Local:**
 
 ```json
 {
