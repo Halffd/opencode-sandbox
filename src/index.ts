@@ -372,7 +372,7 @@ export const SandboxPlugin = async (ctx: any, options: SandboxOptions = {}) => {
     if (currentMode === "block") {
       throw new Error(
         `[Sandbox BLOCK] Access denied outside project (${projectDir}):\n${pathList}\n` +
-        `Whitelisted dirs are still accessible. Current mode: BLOCK — no access outside project directory.\n` +
+        `Whitelisted dirs are still accessible. Current mode: BLOCK - no access outside project directory.\n` +
         `Ask the user to switch modes with /sandbox or add paths to the whitelist.`
       );
     }
@@ -380,7 +380,7 @@ export const SandboxPlugin = async (ctx: any, options: SandboxOptions = {}) => {
     if (currentMode === "sandbox" && isWrite) {
       throw new Error(
         `[Sandbox SANDBOX] Write access denied outside project (${projectDir}):\n${pathList}\n` +
-        `Whitelisted dirs are readable. Current mode: SANDBOX — read-only outside project directory.\n` +
+        `Whitelisted dirs are readable. Current mode: SANDBOX - read-only outside project directory.\n` +
         `Ask the user to switch modes with /sandbox if write access is needed.`
       );
     }
@@ -388,7 +388,7 @@ export const SandboxPlugin = async (ctx: any, options: SandboxOptions = {}) => {
     if (currentMode === "ask") {
       throw new Error(
         `[Sandbox ASK] ${isWrite ? "Write" : "Read"} access outside project requires user approval:\n${pathList}\n` +
-        `Current mode: ASK — ask the user for explicit permission before accessing files outside ${projectDir}.`
+        `Current mode: ASK - ask the user for explicit permission before accessing files outside ${projectDir}.`
       );
     }
   }
@@ -471,7 +471,7 @@ const validModes: SandboxMode[] = ["yolo", "sandbox", "block", "ask"];
         if (_input.tool === "read") {
           const filePath = _input.args?.filePath ?? "";
           if (isSecretFile(filePath)) {
-            output.output = `[SANDBOX] Contents of ${filePath} redacted — file contains secrets. Use /sandbox to change mode if needed.`;
+            output.output = `[SANDBOX] Contents of ${filePath} redacted - file contains secrets. Use /sandbox to change mode if needed.`;
           }
         }
       } catch {}
@@ -497,7 +497,7 @@ const validModes: SandboxMode[] = ["yolo", "sandbox", "block", "ask"];
     "experimental.chat.system.transform": async (_input: any, output: { system: string[] }) => {
       if (currentMode === "yolo") {
         output.system.push(
-          `[SANDBOX] YOLO mode — no file restrictions. Dangerous commands (rm -rf /, shred, dd, mkfs, etc.) are STILL BLOCKED in all modes.`
+          `[SANDBOX] YOLO mode - no file restrictions. Dangerous commands (rm -rf /, shred, dd, mkfs, etc.) are STILL BLOCKED in all modes.`
         );
         return;
       }
@@ -509,7 +509,7 @@ const validModes: SandboxMode[] = ["yolo", "sandbox", "block", "ask"];
           : "ALL access outside project requires explicit user approval.";
 
     output.system.push(
-      `[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Secret scrubbing ACTIVE — API keys, tokens, passwords, private keys, and .env values are automatically redacted from messages and tool output. Use /sandbox status for details.`
+      `[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Secret scrubbing ACTIVE - API keys, tokens, passwords, private keys, and .env values are automatically redacted from messages and tool output. Use /sandbox status for details.`
     );
     },
   };
