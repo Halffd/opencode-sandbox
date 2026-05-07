@@ -7,6 +7,7 @@ type SandboxMode = "yolo" | "sandbox" | "block" | "ask";
 interface SandboxOptions {
   defaultMode?: SandboxMode;
   whitelist?: string[];
+  writeWhitelist?: string[];
   blacklist?: string[];
   blockedCommands?: string[];
 }
@@ -214,17 +215,19 @@ function formatMode(mode: SandboxMode): string {
 }
 
 export const SandboxPlugin = async (ctx: any, options: SandboxOptions = {}) => {
-  const {
-    defaultMode = "sandbox",
-    whitelist: userWhitelist = [],
-    blacklist: userBlacklist = [],
-    blockedCommands: userBlockedCommands = [],
-  } = options;
+const {
+defaultMode = "sandbox",
+whitelist: userWhitelist = [],
+writeWhitelist: userWriteWhitelist = [],
+blacklist: userBlacklist = [],
+blockedCommands: userBlockedCommands = [],
+} = options;
 
   let currentMode: SandboxMode = defaultMode;
   const projectDir = normalize(ctx.worktree || ctx.directory);
 
   const whitelist = [...DEFAULT_WHITELIST, ...userWhitelist];
+const writeWhitelist = [...userWriteWhitelist];
   const blacklist = userBlacklist;
   const blockedCommandPatterns = [
     ...DEFAULT_BLOCKED_COMMANDS,
@@ -358,32 +361,45 @@ export const SandboxPlugin = async (ctx: any, options: SandboxOptions = {}) => {
       );
     }
 
-    const outsidePaths = paths.filter((p) => isOutsideProject(p, projectDir));
-    if (outsidePaths.length === 0) return;
+const outsidePaths = paths.filter((p) => isOutsideProject(p, projectDir));
+if (outsidePaths.length === 0) return;
 
-    const whitelistedOutside = outsidePaths.filter((p) => isWhitelisted(p, projectDir, whitelist));
-    const restrictedPaths = outsidePaths.filter((p) => !isWhitelisted(p, projectDir, whitelist));
+const whitelistedOutside = outsidePaths.filter((p) => isWhitelisted(p, projectDir, whitelist));
+const restrictedPaths = outsidePaths.filter((p) => !isWhitelisted(p, projectDir, whitelist));
 
-    if (restrictedPaths.length === 0) return;
+if (restrictedPaths.length === 0) return;
 
-    const isWrite = isWriteTool(tool);
-    const pathList = restrictedPaths.map((p) => `  - ${p}`).join("\n");
+const isWrite = isWriteTool(tool);
 
-    if (currentMode === "block") {
-      throw new Error(
-        `[Sandbox BLOCK] Access denied outside project (${projectDir}):\n${pathList}\n` +
-        `Whitelisted dirs are still accessible. Current mode: BLOCK - no access outside project directory.\n` +
-        `Ask the user to switch modes with /sandbox or add paths to the whitelist.`
-      );
-    }
+if (isWrite && currentMode === "sandbox") {
+const writeAllowedPaths = restrictedPaths.filter((p) => isWhitelisted(p, projectDir, writeWhitelist));
+const blockedPaths = restrictedPaths.filter((p) => !isWhitelisted(p, projectDir, writeWhitelist));
+if (blockedPaths.length === 0) return;
+const pathList = blockedPaths.map((p) => ` - ${p}`).join("\n");
+throw new Error(
+  `[Sandbox SANDBOX] Write access denied outside project (${projectDir}):\n${pathList}\n` +
+  `Writes INSIDE the project are always allowed - you do NOT need to switch modes for project files.\n` +
+  `Only writes OUTSIDE the project directory are restricted. Switch modes with /sandbox yolo if you need outside-project write access.`
+);
+}
 
-    if (currentMode === "sandbox" && isWrite) {
-      throw new Error(
-        `[Sandbox SANDBOX] Write access denied outside project (${projectDir}):\n${pathList}\n` +
-        `Whitelisted dirs are readable. Current mode: SANDBOX - read-only outside project directory.\n` +
-        `Ask the user to switch modes with /sandbox if write access is needed.`
-      );
-    }
+const pathList = restrictedPaths.map((p) => ` - ${p}`).join("\n");
+
+if (currentMode === "block") {
+throw new Error(
+  `[Sandbox BLOCK] Access denied outside project (${projectDir}):\n${pathList}\n` +
+  `Writes inside the project are always allowed. Only outside-project access is blocked.\n` +
+  `Whitelisted dirs are still accessible. Ask the user to switch modes with /sandbox or add paths to the whitelist.`
+);
+}
+
+if (currentMode === "sandbox" && isWrite) {
+throw new Error(
+  `[Sandbox SANDBOX] Write access denied outside project (${projectDir}):\n${pathList}\n` +
+  `Writes INSIDE the project are always allowed - you do NOT need to switch modes for project files.\n` +
+  `Only writes OUTSIDE the project directory are restricted. Switch modes with /sandbox yolo if you need outside-project write access.`
+);
+}
 
     if (currentMode === "ask") {
       throw new Error(
@@ -393,67 +409,79 @@ export const SandboxPlugin = async (ctx: any, options: SandboxOptions = {}) => {
     }
   }
 
-  const sandboxTool = tool({
-    description:
-      "Control sandbox file access mode. Modes: 'yolo' (no restrictions), 'sandbox' (read-only outside project), 'block' (no access outside project), 'ask' (must ask user before outside access). Dangerous commands are always blocked. Use 'whitelist'/'blacklist' to manage path lists.",
-    args: {
-      action: tool.schema
-        .enum(["yolo", "sandbox", "block", "ask", "status", "whitelist", "blacklist", "secret-files"])
-        .optional()
-        .describe("Action: yolo, sandbox, block, ask, status, whitelist, blacklist"),
-      path: tool.schema
-        .string()
-        .optional()
-        .describe("Path to add to whitelist/blacklist (used with whitelist/blacklist actions)"),
-    },
-    async execute({ action, path }: { action?: string; path?: string }, _ctx: any) {
-      const nextAction = action ?? "status";
+const sandboxTool = tool({
+description:
+"Control sandbox file access mode. Modes: 'yolo' (no restrictions), 'sandbox' (read-only outside project), 'block' (no access outside project), 'ask' (must ask user before outside access). Dangerous commands are always blocked. Writes inside project are always allowed in all modes. Use 'whitelist'/'write-whitelist'/'blacklist' to manage path lists.",
+args: {
+action: tool.schema
+.enum(["yolo", "sandbox", "block", "ask", "status", "whitelist", "write-whitelist", "blacklist", "secret-files"])
+.optional()
+.describe("Action: yolo, sandbox, block, ask, status, whitelist, write-whitelist, blacklist, secret-files"),
+path: tool.schema
+.string()
+.optional()
+.describe("Path to add to whitelist/write-whitelist/blacklist"),
+},
+async execute({ action, path }: { action?: string; path?: string }, _ctx: any) {
+const nextAction = action ?? "status";
 
-  if (nextAction === "status") {
-      const wlCount = whitelist.length;
-      const blCount = blacklist.length;
-      return [
-        `Mode: ${formatMode(currentMode)}`,
-        `Project directory: ${projectDir}`,
-        `Whitelist: ${wlCount} entries (use /sandbox whitelist to view)`,
-        `Blacklist: ${blCount} entries (use /sandbox blacklist to view)`,
-        `Dangerous commands: ${blockedCommandPatterns.length} patterns (always blocked)`,
-        `Secret scrubbing: ACTIVE (${SECRET_PATTERNS.length} patterns, ${SECRET_FILE_PATTERNS.length} file patterns)`,
-      ].join("\n");
-    }
+if (nextAction === "status") {
+const wlCount = whitelist.length;
+const wwlCount = writeWhitelist.length;
+const blCount = blacklist.length;
+return [
+`Mode: ${formatMode(currentMode)}`,
+`Project directory: ${projectDir}`,
+`Whitelist: ${wlCount} entries (use /sandbox whitelist to view)`,
+`Write whitelist: ${wwlCount} entries (use /sandbox write-whitelist to view) - outside-project paths writable in sandbox mode`,
+`Blacklist: ${blCount} entries (use /sandbox blacklist to view)`,
+`Dangerous commands: ${blockedCommandPatterns.length} patterns (always blocked)`,
+`Secret scrubbing: ACTIVE (${SECRET_PATTERNS.length} patterns, ${SECRET_FILE_PATTERNS.length} file patterns)`,
+].join("\n");
+}
 
-      if (nextAction === "whitelist") {
-        if (path) {
-          whitelist.push(path);
-          return `Added "${path}" to whitelist. ${whitelist.length} entries total.`;
-        }
-        return `Whitelist (${whitelist.length} entries):\n${whitelist.map((p) => `  - ${p}`).join("\n")}`;
-      }
+if (nextAction === "whitelist") {
+if (path) {
+whitelist.push(path);
+return `Added "${path}" to whitelist. ${whitelist.length} entries total.`;
+}
+return `Whitelist (${whitelist.length} entries):\n${whitelist.map((p) => ` - ${p}`).join("\n")}`;
+}
+
+if (nextAction === "write-whitelist") {
+if (path) {
+writeWhitelist.push(path);
+return `Added "${path}" to write whitelist. ${writeWhitelist.length} entries total. These outside-project paths are writable in sandbox mode.`;
+}
+return writeWhitelist.length === 0
+? "Write whitelist is empty. Add paths with /sandbox write-whitelist <path>. These outside-project paths become writable in sandbox mode."
+: `Write whitelist (${writeWhitelist.length} entries):\n${writeWhitelist.map((p) => ` - ${p}`).join("\n")}`;
+}
 
 if (nextAction === "blacklist") {
-    if (path) {
-      blacklist.push(path);
-      return `Added "${path}" to blacklist. ${blacklist.length} entries total.`;
-    }
-    return blacklist.length === 0
-      ? "Blacklist is empty."
-      : `Blacklist (${blacklist.length} entries):\n${blacklist.map((p) => ` - ${p}`).join("\n")}`;
-  }
+if (path) {
+blacklist.push(path);
+return `Added "${path}" to blacklist. ${blacklist.length} entries total.`;
+}
+return blacklist.length === 0
+? "Blacklist is empty."
+: `Blacklist (${blacklist.length} entries):\n${blacklist.map((p) => ` - ${p}`).join("\n")}`;
+}
 
-  if (nextAction === "secret-files") {
-    const patterns = SECRET_FILE_PATTERNS.map((p) => `  /${p.source}/`);
-    return `Secret file patterns (${patterns.length}):\n${patterns.join("\n")}\n\nFiles matching these patterns are blocked in block/ask mode and redacted in sandbox mode.\nScrubbing covers: API keys (OpenAI, AWS, GitHub, GitLab, Stripe, Anthropic, Google, Heroku), tokens, passwords, private keys, JWTs, PEM keys, DB connection strings, .env values, Bearer tokens, SSH keys.`;
-  }
+if (nextAction === "secret-files") {
+const patterns = SECRET_FILE_PATTERNS.map((p) => ` /${p.source}/`);
+return `Secret file patterns (${patterns.length}):\n${patterns.join("\n")}\n\nFiles matching these patterns are blocked in block/ask mode and redacted in sandbox mode.\nScrubbing covers: API keys (OpenAI, AWS, GitHub, GitLab, Stripe, Anthropic, Google, Heroku), tokens, passwords, private keys, JWTs, PEM keys, DB connection strings, .env values, Bearer tokens, SSH keys.`;
+}
 
 const validModes: SandboxMode[] = ["yolo", "sandbox", "block", "ask"];
-  if (!validModes.includes(nextAction as SandboxMode)) {
-    return `Unknown action: ${nextAction}. Valid: yolo, sandbox, block, ask, status, whitelist, blacklist, secret-files`;
-  }
+if (!validModes.includes(nextAction as SandboxMode)) {
+return `Unknown action: ${nextAction}. Valid: yolo, sandbox, block, ask, status, whitelist, write-whitelist, blacklist, secret-files`;
+}
 
-  currentMode = nextAction as SandboxMode;
-      return `Sandbox mode set to: ${formatMode(currentMode)}\nProject directory: ${projectDir}`;
-    },
-  });
+currentMode = nextAction as SandboxMode;
+return `Sandbox mode set to: ${formatMode(currentMode)}\nProject directory: ${projectDir}`;
+},
+});
 
   return {
     id: "opencode-sandbox",
@@ -502,15 +530,15 @@ const validModes: SandboxMode[] = ["yolo", "sandbox", "block", "ask"];
         return;
       }
 
-      const restrictions = currentMode === "sandbox"
-        ? "Write outside project is BLOCKED. Read outside project is allowed (whitelisted dirs always accessible)."
-        : currentMode === "block"
-          ? "ALL access outside project is BLOCKED (except whitelisted dirs: caches, venvs, /tmp, config dirs)."
-          : "ALL access outside project requires explicit user approval.";
+const restrictions = currentMode === "sandbox"
+? "Writes INSIDE the project directory are always ALLOWED. Only writes OUTSIDE the project directory are blocked. Reads outside project are allowed (whitelisted dirs always accessible). You do NOT need to switch modes to edit project files."
+: currentMode === "block"
+? "ALL access outside project is BLOCKED (except whitelisted dirs: caches, venvs, /tmp, config dirs). Writes inside project are always allowed."
+: "ALL access outside project requires explicit user approval. Writes inside project are always allowed.";
 
-    output.system.push(
-      `[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Secret scrubbing ACTIVE - API keys, tokens, passwords, private keys, and .env values are automatically redacted from messages and tool output. Use /sandbox status for details.`
-    );
+output.system.push(
+  `[SANDBOX] ${formatMode(currentMode)}. Project: ${projectDir}. ${restrictions} Dangerous commands always blocked. Secret scrubbing ACTIVE - API keys, tokens, passwords, private keys, and .env values are automatically redacted from messages and tool output. Use /sandbox status for details.`
+);
     },
   };
 };
