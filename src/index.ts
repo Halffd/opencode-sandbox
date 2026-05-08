@@ -70,54 +70,56 @@ const DEFAULT_WHITELIST: string[] = [
 ];
 
 const DEFAULT_BLOCKED_COMMANDS: RegExp[] = [
-  /\brm\s+[^|&;]*-rf[^|&;]*\//,
-  /\brm\s+[^|&;]*-r[^|&;]*-f[^|&;]*\//,
-  /\brm\s+[^|&;]*--recursive[^|&;]*--force/,
-  /\bshred\b/,
-  /\bdd\s+.*of=/,
-  /\bmkfs\b/,
-  /\bformat\b.*:/,
-  /\b:>?\s*\//,
-  /\bchmod\s+-R\s+777\s+\//,
-  /\bchown\s+-R\s+[^ ]+\s+\//,
-  /\biptables\b/,
-  /\bip6tables\b/,
-  /\biproute2\b/,
-  /\btc\s+qdisc/,
-  /\bmount\b.*\s+\//,
-  /\bumount\s+\//,
-  /\bfdisk\b/,
-  /\bparted\b/,
-  /\bcfdisk\b/,
-  /\bsystemctl\s+(reboot|poweroff|halt|suspend|hibernate)/,
-  /\bshutdown\b/,
-  /\breboot\b/,
-  /\bpoweroff\b/,
-  /\binit\s+[06]$/,
-  /\bkill\s+-9\s+1\b/,
-  /\bkillall\s+-9\s+(init|systemd|PID_1)/,
-  /\bcrontab\s+-r/,
-  /\bservice\s+\w+\s+(stop|restart|disable)/,
-  /\bvgchange\b/,
-  /\bpvremove\b/,
-  /\blvremove\b/,
-  /\bmdadm\b/,
-  /\bwipefs\b/,
-  /\bblkdiscard\b/,
-  /\bnn\b.*\bx:\s*0\b/,
-  /\buserdel\s+-r\s+(root|admin|sudo)/,
-  /\bpasswd\s+root/,
-  /\bvisudo\b/,
-  /\bsudo\s+rm\b/,
-  /\bsudo\s+shred\b/,
-  /\bsudo\s+dd\b/,
-  /\bsudo\s+mkfs\b/,
-  /\bsudo\s+fdisk\b/,
-  /\bsudo\s+mount\b/,
-  /\bsudo\s+chmod\s+-R\s+777\s+\//,
-  /\bsudo\s+chown\b/,
-  /\b:(){:|:&};:/,
-  /\bfork\s*\(\)/,
+/\brm\s+[^|&;]*-rf[^|&;]*\//,
+/\brm\s+[^|&;]*-r[^|&;]*-f[^|&;]*\//,
+/\brm\s+[^|&;]*--recursive[^|&;]*--force/,
+/\brm\s+-[rR][fF]\s+/,
+/\brm\s+-[fF][rR]\s+/,
+/\bshred\b/,
+/\bdd\s+.*of=/,
+/\bmkfs\b/,
+/\bformat\b.*:/,
+/\b:>?\s*\//,
+/\bchmod\s+-R\s+777\s+\//,
+/\bchown\s+-R\s+[^ ]+\s+\//,
+/\biptables\b/,
+/\bip6tables\b/,
+/\biproute2\b/,
+/\btc\s+qdisc/,
+/\bmount\b.*\s+\//,
+/\bumount\s+\//,
+/\bfdisk\b/,
+/\bparted\b/,
+/\bcfdisk\b/,
+/\bsystemctl\s+(reboot|poweroff|halt|suspend|hibernate)/,
+/\bshutdown\b/,
+/\breboot\b/,
+/\bpoweroff\b/,
+/\binit\s+[06]$/,
+/\bkill\s+-9\s+1\b/,
+/\bkillall\s+-9\s+(init|systemd|PID_1)/,
+/\bcrontab\s+-r/,
+/\bservice\s+\w+\s+(stop|restart|disable)/,
+/\bvgchange\b/,
+/\bpvremove\b/,
+/\blvremove\b/,
+/\bmdadm\b/,
+/\bwipefs\b/,
+/\bblkdiscard\b/,
+/\bnn\b.*\bx:\s*0\b/,
+/\buserdel\s+-r\s+(root|admin|sudo)/,
+/\bpasswd\s+root/,
+/\bvisudo\b/,
+/\bsudo\s+rm\b/,
+/\bsudo\s+shred\b/,
+/\bsudo\s+dd\b/,
+/\bsudo\s+mkfs\b/,
+/\bsudo\s+fdisk\b/,
+/\bsudo\s+mount\b/,
+/\bsudo\s+chmod\s+-R\s+777\s+\//,
+/\bsudo\s+chown\b/,
+/\b:(){:|:&};:/,
+/\bfork\s*\(\)/,
 ];
 
 function expandTilde(p: string): string {
@@ -297,25 +299,47 @@ const writeWhitelist = [...userWriteWhitelist];
     return result;
   }
 
-  function isSecretFile(filePath: string): boolean {
-    if (!filePath || typeof filePath !== "string") return false;
-    return SECRET_FILE_PATTERNS.some(p => p.test(filePath));
-  }
+function isSecretFile(filePath: string): boolean {
+if (!filePath || typeof filePath !== "string") return false;
+return SECRET_FILE_PATTERNS.some(p => p.test(filePath));
+}
 
-  function checkAccess(tool: string, args: any): void {
-    if (currentMode === "yolo") return;
+function checkRmRfPaths(command: string, workdir: string | undefined): string | null {
+const rmrfMatch = command.match(/\brm\s+(?:[^|&;]*?)-(?:[rR][fF]|[fF][rR]|r.*f|rf|--recursive[^|&;]*--force)\s+(.+)/);
+if (!rmrfMatch) return null;
+const targets = rmrfMatch[1].trim().split(/\s+/);
+for (const raw of targets) {
+if (raw.startsWith("-")) continue;
+const expanded = expandTilde(raw);
+const resolved = expanded.startsWith("/") ? normalize(expanded) : resolve(workdir || process.cwd(), expanded);
+if (resolved.startsWith("/") && !resolved.startsWith("/tmp") && !resolved.startsWith("/var/tmp")) {
+return resolved;
+}
+}
+return null;
+}
 
-    if (tool === "bash") {
-      const command = args.command ?? "";
-      const matchedPattern = checkDangerousCommand(command, blockedCommandPatterns);
-      if (matchedPattern) {
-        throw new Error(
-          `[Sandbox] DANGEROUS COMMAND BLOCKED: "${command.slice(0, 80)}"\n` +
-          `Matched pattern: /${matchedPattern}/\n` +
-          `This command is blocked in ALL modes for safety. Ask the user to run it manually if truly needed.`
-        );
-      }
-    }
+function checkAccess(tool: string, args: any): void {
+if (tool === "bash") {
+const command = args.command ?? "";
+const matchedPattern = checkDangerousCommand(command, blockedCommandPatterns);
+if (matchedPattern) {
+throw new Error(
+  `[Sandbox] DANGEROUS COMMAND BLOCKED: "${command.slice(0, 80)}"\n` +
+  `Matched pattern: /${matchedPattern}/\n` +
+  `This command is blocked in ALL modes for safety. Ask the user to run it manually if truly needed.`
+);
+}
+const rmrfPath = checkRmRfPaths(command, args.workdir);
+if (rmrfPath) {
+throw new Error(
+  `[Sandbox] DANGEROUS COMMAND BLOCKED: "rm -rf" targeting ${rmrfPath}\n` +
+  `"rm -rf" on project or absolute paths is blocked in ALL modes. Ask the user to run it manually if truly needed.`
+);
+}
+}
+
+if (currentMode === "yolo") return;
 
     // Block reads of secret files in block/ask modes, warn in sandbox
     if (tool === "read" || tool === "bash") {
